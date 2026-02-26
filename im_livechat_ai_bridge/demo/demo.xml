@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- Copyright 2026 OCA -->
+<!-- License AGPL-3.0 or later (https://www.gnu.org/licenses/agpl). -->
+<odoo>
+
+    <!-- Extra parameters use noupdate="0" so formula fixes are applied on upgrade. -->
+    <data noupdate="0">
+
+    <!-- ================================================================
+         Extra Parameters: reusable formula blocks for the AI Bridge.
+         These pass conversation context to the AI endpoint as JSON fields
+         under the "extra_parameters" key of the request payload.
+         ================================================================ -->
+
+    <!-- Sends the last 10 messages in the live chat session as a list of
+         {role, content} dicts. Role is "assistant" for the bot/operator
+         and "user" for the visitor. -->
+    <record id="ai_extra_param_livechat_messages" model="ai.extra.parameter">
+        <field name="name">messages</field>
+        <field name="parameter_type">record</field>
+        <field name="evaluate_type">formula</field>
+        <field name="formula"><![CDATA[if object:
+    msgs = object.message_ids.sorted("id")[-10:]
+    result = [
+        {
+            "role": "assistant" if msg.author_id == object.livechat_operator_id else "user",
+            "content": msg.body,
+        }
+        for msg in msgs
+    ]
+else:
+    result = []]]></field>
+    </record>
+
+    <!-- Sends the body of the most recent message in the session.
+         The AI endpoint can use this as the "current user input". -->
+    <record id="ai_extra_param_livechat_user_message" model="ai.extra.parameter">
+        <field name="name">user_message</field>
+        <field name="parameter_type">record</field>
+        <field name="evaluate_type">formula</field>
+        <field name="formula"><![CDATA[if object:
+    msgs = list(object.message_ids.sorted("id"))
+    result = str(msgs[-1].body) if msgs else ""
+else:
+    result = ""]]></field>
+    </record>
+
+    </data>
+
+    <!-- Bridge and chatbot script use noupdate="1" to preserve user edits
+         (URL, API token, custom messages) across module upgrades. -->
+    <data noupdate="1">
+
+    <!-- ================================================================
+         Demo AI Bridge
+         Replace the URL and token with your real LLM endpoint.
+
+         Supported response formats (result_type = livechat_message):
+           {"message": "..."}                            (generic)
+           {"body":    "..."}                            (generic)
+           {"response":"..."}                            (generic)
+           {"choices":[{"message":{"content":"..."}}]}   (OpenAI-compatible)
+         ================================================================ -->
+
+    <record id="ai_bridge_livechat_demo" model="ai.bridge">
+        <field name="name">Live Chat AI Bridge (Demo)</field>
+        <field name="usage">none</field>
+        <field name="payload_type">none</field>
+        <field name="result_type">livechat_message</field>
+        <field name="result_kind">immediate</field>
+        <field name="url">https://your-ai-endpoint.example.com/chat</field>
+        <field name="auth_type">token</field>
+        <field name="auth_token">YOUR_API_KEY_HERE</field>
+        <field name="extra_parameter_ids" eval="[
+            (4, ref('ai_extra_param_livechat_messages')),
+            (4, ref('ai_extra_param_livechat_user_message')),
+        ]"/>
+        <field name="description">
+            Demo AI Bridge for the Live Chat AI step. Configure the URL and
+            API token to point to your LLM endpoint (e.g. OpenAI, Claude,
+            or a custom REST API). The "messages" and "user_message" extra
+            parameters will be included automatically in every request.
+        </field>
+    </record>
+
+    <!-- ================================================================
+         Demo Chatbot Script: "AI Assistant Bot"
+         A minimal script with:
+           Step 1 - greeting text
+           Step 2 - free_input_ai (AI conversation loop)
+         The AI bridge will forward to a human operator automatically
+         if the AI call fails or returns no response.
+         ================================================================ -->
+
+    <record id="chatbot_script_ai_assistant" model="chatbot.script">
+        <field name="title">AI Assistant Bot</field>
+        <field name="image_1920" type="base64" file="mail/static/src/img/odoobot.png"/>
+    </record>
+
+    <!-- Step 1: Short welcome text before handing off to the AI -->
+    <record id="chatbot_step_ai_welcome" model="chatbot.script.step">
+        <field name="chatbot_script_id" ref="chatbot_script_ai_assistant"/>
+        <field name="sequence">1</field>
+        <field name="step_type">text</field>
+        <field name="message">Hi there! 👋 I'm your AI assistant. I'll do my best to help.</field>
+    </record>
+
+    <!-- Step 2: AI conversation loop — the visitor can type freely and
+         the AI Bridge generates a response for each message.
+         On bridge failure the session is forwarded to a human operator. -->
+    <record id="chatbot_step_ai_conversation" model="chatbot.script.step">
+        <field name="chatbot_script_id" ref="chatbot_script_ai_assistant"/>
+        <field name="sequence">2</field>
+        <field name="step_type">free_input_ai</field>
+        <field name="message">How can I help you today?</field>
+        <field name="ai_bridge_id" ref="ai_bridge_livechat_demo"/>
+    </record>
+
+    </data>
+</odoo>
